@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import brandLogo from './assets/neon-walk-logo-ai.png'
 import {
   BadgePercent,
@@ -169,6 +169,7 @@ const sortOptions = [
   { value: 'price-high', label: '价格从高到低' },
   { value: 'rating', label: '评分优先' },
 ]
+const CART_STORAGE_KEY = 'neon-walk-cart'
 
 const activeCategory = ref('全部')
 const searchQuery = ref('')
@@ -176,6 +177,7 @@ const sortMode = ref('featured')
 const cartOpen = ref(false)
 const mobileNavOpen = ref(false)
 const cart = ref([])
+const checkoutMessage = ref('')
 const favorites = ref(new Set())
 const failedImages = ref(new Set())
 const failedSlideImages = ref(new Set())
@@ -183,6 +185,7 @@ const activeSlideIndex = ref(0)
 const isCarouselPaused = ref(false)
 
 let carouselTimer
+let checkoutMessageTimer
 
 const filteredProducts = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
@@ -218,6 +221,7 @@ const cartSubtotal = computed(() =>
 
 const cartShipping = computed(() => (cartSubtotal.value >= 499 || cartCount.value === 0 ? 0 : 28))
 const cartTotal = computed(() => cartSubtotal.value + cartShipping.value)
+const freeShippingGap = computed(() => Math.max(0, 499 - cartSubtotal.value))
 const activeSlide = computed(() => featuredSlides[activeSlideIndex.value])
 
 const formatPrice = (value) =>
@@ -234,6 +238,7 @@ function addToCart(product) {
   } else {
     cart.value.push({ ...product, quantity: 1 })
   }
+  checkoutMessage.value = ''
   cartOpen.value = true
 }
 
@@ -255,6 +260,24 @@ function increaseQuantity(productId) {
 
 function removeFromCart(productId) {
   cart.value = cart.value.filter((item) => item.id !== productId)
+}
+
+function clearCart() {
+  cart.value = []
+  checkoutMessage.value = ''
+}
+
+function checkoutCart() {
+  if (!cart.value.length) return
+  const orderCount = cartCount.value
+  const orderTotal = cartTotal.value
+  cart.value = []
+  checkoutMessage.value = `已生成 ${orderCount} 件商品的模拟订单，合计 ${formatPrice(orderTotal)}。`
+
+  if (checkoutMessageTimer) window.clearTimeout(checkoutMessageTimer)
+  checkoutMessageTimer = window.setTimeout(() => {
+    checkoutMessage.value = ''
+  }, 3600)
 }
 
 function toggleFavorite(productId) {
@@ -327,8 +350,65 @@ function markImageFailed(productId) {
   failedImages.value = nextFailedImages
 }
 
-onMounted(startCarousel)
-onBeforeUnmount(stopCarousel)
+function hydrateCart() {
+  if (typeof window === 'undefined') return
+
+  try {
+    const savedCart = JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) || '[]')
+    cart.value = savedCart
+      .map((savedItem) => {
+        const product = products.find((item) => item.id === savedItem.id)
+        if (!product) return null
+
+        const quantity = Number(savedItem.quantity)
+        const safeQuantity = Number.isFinite(quantity) ? Math.floor(quantity) : 1
+        return {
+          ...product,
+          quantity: Math.min(Math.max(safeQuantity, 1), product.stock),
+        }
+      })
+      .filter(Boolean)
+  } catch {
+    try {
+      window.localStorage.removeItem(CART_STORAGE_KEY)
+    } catch {
+      // Ignore environments where storage is completely blocked.
+    }
+  }
+}
+
+watch(
+  cart,
+  (items) => {
+    if (typeof window === 'undefined') return
+
+    try {
+      if (!items.length) {
+        window.localStorage.removeItem(CART_STORAGE_KEY)
+        return
+      }
+
+      const persistedCart = items.map((item) => ({
+        id: item.id,
+        quantity: item.quantity,
+      }))
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(persistedCart))
+    } catch {
+      // localStorage may be unavailable in private or restricted browsing contexts.
+    }
+  },
+  { deep: true },
+)
+
+onMounted(() => {
+  hydrateCart()
+  startCarousel()
+})
+
+onBeforeUnmount(() => {
+  stopCarousel()
+  if (checkoutMessageTimer) window.clearTimeout(checkoutMessageTimer)
+})
 </script>
 
 <template>
@@ -598,9 +678,15 @@ onBeforeUnmount(stopCarousel)
             <p class="eyebrow">BAG</p>
             <h2>购物车</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="关闭购物车" @click="cartOpen = false">
-            <X :size="22" />
-          </button>
+          <div class="cart-header-actions">
+            <button v-if="cart.length" class="cart-clear-button" type="button" @click="clearCart">
+              <Trash2 :size="16" />
+              清空
+            </button>
+            <button class="icon-button" type="button" aria-label="关闭购物车" @click="cartOpen = false">
+              <X :size="22" />
+            </button>
+          </div>
         </header>
 
         <div v-if="cart.length" class="cart-list">
@@ -654,6 +740,15 @@ onBeforeUnmount(stopCarousel)
         </div>
 
         <footer class="cart-summary">
+          <p v-if="checkoutMessage" class="cart-message" role="status">
+            {{ checkoutMessage }}
+          </p>
+          <p v-else-if="cart.length && freeShippingGap > 0" class="cart-note">
+            再买 {{ formatPrice(freeShippingGap) }} 即可包邮
+          </p>
+          <p v-else-if="cart.length" class="cart-note success">
+            当前订单已享受包邮
+          </p>
           <div>
             <span>商品小计</span>
             <strong>{{ formatPrice(cartSubtotal) }}</strong>
@@ -666,7 +761,7 @@ onBeforeUnmount(stopCarousel)
             <span>合计</span>
             <strong>{{ formatPrice(cartTotal) }}</strong>
           </div>
-          <button class="checkout-button" type="button" :disabled="!cart.length">
+          <button class="checkout-button" type="button" :disabled="!cart.length" @click="checkoutCart">
             <ShoppingBag :size="18" />
             模拟结算
           </button>
