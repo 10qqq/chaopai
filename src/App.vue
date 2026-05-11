@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   ArrowRight,
   BadgeCheck,
@@ -17,6 +17,8 @@ const authMode = ref('login')
 const showPassword = ref(false)
 const showConfirmPassword = ref(false)
 const submitted = ref(false)
+const isAuthed = ref(false)
+const currentPage = ref('login')
 
 const form = reactive({
   name: '',
@@ -28,6 +30,7 @@ const form = reactive({
 })
 
 const isRegister = computed(() => authMode.value === 'register')
+const displayName = computed(() => form.name.trim() || form.email.split('@')[0] || 'NEON WALK 会员')
 
 const modeCopy = computed(() =>
   isRegister.value
@@ -97,12 +100,59 @@ function switchMode(mode) {
 function submitForm() {
   submitted.value = true
   if (!formIsValid.value) return
-  window.alert(isRegister.value ? '注册成功，欢迎加入 NEON WALK。' : '登录成功，欢迎回来。')
+  isAuthed.value = true
+  currentPage.value = 'home'
+  window.history.pushState(null, '', '#home')
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
+
+function logout() {
+  isAuthed.value = false
+  submitted.value = false
+  currentPage.value = 'login'
+  window.history.pushState(null, '', '#login')
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function goShowcase() {
+  currentPage.value = 'showcase'
+  window.history.pushState(null, '', '#showcase')
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function goLogin() {
+  isAuthed.value = false
+  submitted.value = false
+  currentPage.value = 'login'
+  window.history.pushState(null, '', '#login')
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function syncPageFromHash() {
+  if (window.location.hash === '#showcase') {
+    currentPage.value = 'showcase'
+    return
+  }
+  if (window.location.hash === '#home') {
+    isAuthed.value = true
+    currentPage.value = 'home'
+    return
+  }
+  currentPage.value = 'login'
+}
+
+onMounted(() => {
+  syncPageFromHash()
+  window.addEventListener('hashchange', syncPageFromHash)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', syncPageFromHash)
+})
 </script>
 
 <template>
-  <main class="auth-shell">
+  <main v-if="currentPage === 'login'" class="auth-shell">
     <section class="brand-panel" aria-label="品牌介绍">
       <div class="brand-lockup">
         <img :src="brandLogo" alt="NEON WALK" />
@@ -262,6 +312,10 @@ function submitForm() {
         </button>
       </form>
 
+      <button class="showcase-link" type="button" @click="goShowcase">
+        先逛官网展示页
+      </button>
+
       <p class="switch-line">
         {{ modeCopy.switchText }}
         <button
@@ -271,6 +325,109 @@ function submitForm() {
           {{ modeCopy.switchAction }}
         </button>
       </p>
+    </section>
+  </main>
+
+  <main v-else-if="currentPage === 'home'" class="home-shell" aria-labelledby="home-title">
+    <header class="home-header">
+      <div class="home-brand">
+        <img :src="brandLogo" alt="NEON WALK" />
+        <div>
+          <strong>NEON WALK</strong>
+          <span>Urban Select</span>
+        </div>
+      </div>
+
+      <div class="home-nav-actions">
+        <button class="ghost-button" type="button" @click="goShowcase">官网展示页</button>
+        <button class="logout-button" type="button" @click="logout">退出登录</button>
+      </div>
+    </header>
+
+    <section class="home-hero">
+      <div>
+        <p class="eyebrow">MEMBER HOME</p>
+        <h1 id="home-title">欢迎回来，{{ displayName }}</h1>
+        <p>
+          这里是你的会员主页。购物车、收藏单品、积分权益和本季 Drop 会集中展示在这里。
+        </p>
+        <div class="home-actions">
+          <button type="button" @click="goShowcase">进入官网展示页</button>
+          <a href="#favorites">查看收藏</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="home-grid" aria-label="会员概览">
+      <article>
+        <span>购物车</span>
+        <strong>0</strong>
+        <p>登录后可同步未结算商品。</p>
+      </article>
+      <article>
+        <span>收藏夹</span>
+        <strong>0</strong>
+        <p>保存喜欢的外套、鞋履和配饰。</p>
+      </article>
+      <article>
+        <span>会员积分</span>
+        <strong>1280</strong>
+        <p>可用于本季 Drop 优惠兑换。</p>
+      </article>
+    </section>
+  </main>
+
+  <main v-else class="showcase-shell" aria-labelledby="showcase-title">
+    <header class="showcase-header">
+      <button class="home-brand showcase-brand" type="button" @click="goShowcase">
+        <img :src="brandLogo" alt="NEON WALK" />
+        <span>
+          <strong>NEON WALK</strong>
+          <small>Official Showcase</small>
+        </span>
+      </button>
+
+      <nav class="showcase-nav" aria-label="官网导航">
+        <a href="#drops">新品</a>
+        <a href="#lookbook">Lookbook</a>
+        <a href="#store">门店</a>
+      </nav>
+
+      <button class="logout-button" type="button" @click="isAuthed ? logout() : goLogin()">
+        {{ isAuthed ? '退出登录' : '登录' }}
+      </button>
+    </header>
+
+    <section class="showcase-hero">
+      <div>
+        <p class="eyebrow">OFFICIAL SITE</p>
+        <h1 id="showcase-title">NEON WALK 潮流官网展示页</h1>
+        <p>
+          浏览本季 Drop、品牌 Lookbook、门店信息与会员权益。这里是对外展示页面，不需要登录也能访问。
+        </p>
+        <div class="home-actions">
+          <a href="#drops">查看新品</a>
+          <button type="button" @click="goLogin">会员登录</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="drops" class="showcase-grid" aria-label="官网展示内容">
+      <article>
+        <span>01</span>
+        <h2>Spring Drop</h2>
+        <p>机能外套、宽松卫衣和复古鞋履，围绕城市通勤与街头层次搭配。</p>
+      </article>
+      <article id="lookbook">
+        <span>02</span>
+        <h2>Lookbook</h2>
+        <p>用完整造型展示上衣、裤装、鞋履和包袋的搭配关系。</p>
+      </article>
+      <article id="store">
+        <span>03</span>
+        <h2>Showroom</h2>
+        <p>上海淮海中路 NEON WALK Showroom，支持到店试穿和会员预约。</p>
+      </article>
     </section>
   </main>
 </template>
